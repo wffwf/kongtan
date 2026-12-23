@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>空探 · 域名资产测绘管理</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <div class="brand"><div class="name">空探</div><div class="sub">域名资产测绘管理</div></div>
+    <ul class="nav-list">
+      <li><a href="#overview" data-nav="overview">仪表盘</a></li>
+      <li><a href="#domains" data-nav="domains">域名管理</a></li>
+      <li><a href="#assets" data-nav="assets">资产视图</a></li>
+      <li><a href="#links" data-nav="links">资源线索</a></li>
+      <li><a href="#other-assets" data-nav="other-assets">其他资产</a></li>
+      <li><a href="#mcp" data-nav="mcp">MCP 接入</a></li>
+      <li><a href="#results" data-nav="results">查询结果</a></li>
+      <li><a href="#history" data-nav="history">查询历史</a></li>
+      <li><a href="#tasks" data-nav="tasks">任务与调度</a></li>
+      <li><a href="#keys" data-nav="keys">API Key</a></li>
+      <li><a href="#blacklist" data-nav="blacklist">黑名单</a></li>
+      <li><a href="#policy" data-nav="policy">扫描策略</a></li>
+    </ul>
+    <div class="status"><span class="pulse"></span><span data-nav-state>已连接</span></div>
+  </nav>
+  <div class="veil" id="nav-veil"></div>
+
+  <div class="main">
+    <div class="topbar">
+      <button class="icon nav-btn" id="nav-btn" aria-expanded="false" aria-label="打开导航">☰</button>
+      <h2 id="view-title">仪表盘</h2>
+      <span class="sep">/</span><span class="meta" id="view-sub">总览</span>
+      <span class="grow"></span>
+      <button class="icon" id="theme-toggle" title="切换主题">◐</button>
+      <button id="btn-refresh">刷新</button>
+    </div>
+
+    <!-- 仪表盘 -->
+    <section class="view" data-view="overview">
+      <div class="stat-row" id="ov-stats"></div>
+      <aside class="alert-card" id="ov-oversize" data-foldable hidden>
+        <header><h3>超大域名提醒</h3><span class="grow"></span>
+          <button class="xs" data-fold aria-expanded="true">收起</button></header>
+        <div class="pad" id="ov-oversize-body"></div>
+      </aside>
+      <section class="card">
+        <header><h3>各组进度</h3></header>
+        <div class="table-wrap"><table class="data-table" id="ov-groups">
+          <thead><tr><th>组</th><th class="num">域名数</th><th class="num">黑名单</th><th class="num">已查询</th><th>进度（不含黑名单）</th></tr></thead>
+          <tbody></tbody></table></div>
+      </section>
+      <section class="card">
+        <header><h3>最近查询轮次</h3></header>
+        <div class="table-wrap"><table class="data-table" id="ov-recent">
+          <thead><tr><th>域名</th><th>状态</th><th class="num">拉取</th><th class="num">消耗</th><th>时间</th></tr></thead>
+          <tbody></tbody></table></div>
+      </section>
+    </section>
+
+    <!-- 域名管理 -->
+    <section class="view" data-view="domains" hidden>
+      <section class="card">
+        <header><h3>域名列表</h3><span class="grow"></span>
+          <button class="xs" id="dm-export">导出 CSV</button>
+          <button class="xs" id="dm-import-btn">批量导入</button>          <button class="primary xs" id="dm-new">新增域名</button></header>
+        <div class="filter-bar">
+          <select id="dm-group"><option value="">全部组</option></select>
+          <select id="dm-queried"><option value="">全部状态</option><option value="0">待查询</option><option value="1">已查询</option></select>
+          <select id="dm-priority"><option value="">全部优先级</option><option value="2">高</option><option value="1">中</option><option value="0">低</option></select>
+          <input type="search" placeholder="搜索域名…" id="dm-q">
+          <button class="ghost" id="dm-reset">重置</button>
+          <span class="note" id="dm-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="dm-table">
+          <thead><tr><th class="w30"><input type="checkbox" id="dm-sel-all" title="全选/取消本页"></th><th>域名</th><th>组</th><th>优先级</th><th>状态</th><th>最后查询</th><th>平台</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="batch-bar" id="dm-batch" hidden>
+          <span>已选 <b id="dm-sel-count">0</b> 项</span>
+          <button class="xs" id="dm-b-prio">改优先级</button>
+          <button class="xs" id="dm-b-move">换组</button>
+          <button class="xs" id="dm-b-black">加入黑名单</button>
+          <button class="xs danger" id="dm-b-del">删除</button>
+          <button class="xs ghost" id="dm-b-clear">取消选择</button>
+        </div>
+        <div class="pager" id="dm-pager"></div>
+          <div class="pager"><label class="sizelabel">每页
+            <select id="dm-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- 资产视图（URL 归一化去重） -->
+    <section class="view" data-view="assets" hidden>
+      <section class="card">
+        <header><h3>资产视图</h3><span class="grow"></span>
+          <button class="xs" id="as-export">导出 CSV</button>
+          <div class="hint">按"域名 + URL 去尾斜杠"去重，每条资产显示最新一轮明细；协议/端口差异仍区分</div></header>
+        <div class="filter-bar">
+          <select id="as-group"></select>
+          <input type="text" placeholder="域名（精确）" id="as-domain" class="w160">
+          <input type="search" placeholder="域名模糊片段" id="as-q" class="w160">
+          <button class="ghost" id="as-reset">重置</button>
+          <span class="note" id="as-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="as-table">
+          <thead><tr><th>组</th><th>域名</th><th>url</th><th>host</th><th>标题</th><th class="num">状态码</th><th>备案号</th><th>主体</th><th>ip</th><th class="num">端口</th><th>协议</th><th>最近观测</th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="pager" id="as-pager"></div>
+        <div class="pager"><label class="sizelabel">每页
+          <select id="as-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- 资源线索（link_resources） -->
+    <section class="view" data-view="links" hidden>
+      <section class="card">
+        <header><h3>资源线索</h3><span class="grow"></span>
+          <button class="xs" id="lk-export">导出 CSV</button>
+          <div class="hint">从原始 JSON 解析的 link/路径资源；站外与 iframe/script 为高价值渗透线索，默认置前</div></header>
+        <div class="filter-bar">
+          <select id="lk-group"></select>
+          <select id="lk-category"><option value="">全部类别</option><option>iframe</option><option>script</option><option>img</option><option>other</option><option>http_path</option><option>url_load</option></select>
+          <select id="lk-inner"><option value="">站内外全部</option><option value="0">站外</option><option value="1">站内</option><option value="none">未知</option></select>
+          <input type="search" placeholder="搜索 资源URL/来源资产/域名" id="lk-q" class="w160">
+          <button class="ghost" id="lk-reset">重置</button>
+          <span class="note" id="lk-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="lk-table">
+          <thead><tr><th class="w30"><input type="checkbox" id="lk-sel-all" title="全选/取消本页"></th><th>组</th><th>域名</th><th>来源资产</th><th>类别</th><th>资源 URL</th><th>站内外</th><th>首次发现</th><th>最近观测</th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="batch-bar" id="lk-batch" hidden>
+          <span>已选 <b id="lk-sel-count">0</b> 项</span>
+          <button class="xs danger" id="lk-b-del">批量删除</button>
+          <button class="xs ghost" id="lk-b-clear">取消选择</button>
+        </div>
+        <div class="pager" id="lk-pager"></div>
+        <div class="pager"><label class="sizelabel">每页
+          <select id="lk-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- 其他资产（人工录入） -->
+    <section class="view" data-view="other-assets" hidden>
+      <section class="card">
+        <header><h3>其他资产</h3><span class="grow"></span>
+          <button class="xs" id="oa-export">导出 CSV</button>
+          <button class="xs" id="oa-import">批量导入</button>
+          <button class="primary xs" id="oa-new">新增</button>
+          <div class="hint">人工录入的资产（纯网址，自动提取 host）；重复导入刷新 last_seen</div></header>
+        <div class="filter-bar">
+          <select id="oa-group"></select>
+          <input type="search" placeholder="搜索 url/host" id="oa-q" class="w160">
+          <button class="ghost" id="oa-reset">重置</button>
+          <span class="note" id="oa-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="oa-table">
+          <thead><tr><th class="w30"><input type="checkbox" id="oa-sel-all" title="全选/取消本页"></th><th>组</th><th>url</th><th>host</th><th>首次录入</th><th>最近确认</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="batch-bar" id="oa-batch" hidden>
+          <span>已选 <b id="oa-sel-count">0</b> 项</span>
+          <button class="xs danger" id="oa-b-del">批量删除</button>
+          <button class="xs ghost" id="oa-b-clear">取消选择</button>
+        </div>
+        <div class="pager" id="oa-pager"></div>
+        <div class="pager"><label class="sizelabel">每页
+          <select id="oa-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- MCP 接入 -->
+    <section class="view" data-view="mcp" hidden>
+      <section class="card">
+        <header><h3>MCP 接入</h3><span class="grow"></span>
+          <button class="xs" id="mcp-copy">复制 JSON</button>
+          <button class="xs danger" id="mcp-reset">重置 Token</button>
+          <div class="hint">供 AI 客户端（Cursor/纳米等）接入；工具：all_query / assets_query / links_query / other_assets_query</div></header>
+        <div class="pad">
+          <div class="hint" style="margin-bottom:8px">客户端配置（headers.Authorization 为 MCP token，重置后需同步更新客户端）：</div>
+          <pre id="mcp-json" class="mono" style="background:var(--surface-2);padding:12px;border-radius:8px;overflow:auto">加载中…</pre>
+          <div class="hint" style="margin-top:8px">调用方式：POST /mcp，body = {"tool":"all_query|assets_query|links_query|other_assets_query","input":"<url 或 host>"}</div>
+        </div>
+      </section>
+    </section>
+
+    <!-- 查询结果 -->
+    <section class="view" data-view="results" hidden>
+      <section class="card">
+        <header><h3>查询结果明细</h3><span class="grow"></span>
+          <button class="xs" id="rs-export">导出 CSV</button></header>
+        <div class="filter-bar">
+          <select id="rs-group"></select>
+          <input type="search" placeholder="综合搜索 url/host/标题/ip/域名/备案号" id="rs-q" class="w160">
+          <input type="text" placeholder="IP" id="rs-ip" class="w80">
+          <input type="number" placeholder="端口" id="rs-port" class="w60">
+          <select id="rs-service"><option value="">全部协议</option><option>http</option><option>http/ssl</option><option>https</option><option>tcp</option><option>unknown</option></select>
+          <input type="number" placeholder="状态码" id="rs-code" class="w60">
+          <select id="rs-country"><option value="">全部国家</option><option>中国</option><option>美国</option><option>日本</option><option>新加坡</option><option>德国</option></select>
+          <select id="rs-province"><option value="">全部省份</option><option>北京</option><option>上海</option><option>广东</option><option>浙江</option><option>江苏</option><option>四川</option><option>香港</option></select>
+          <input type="date" id="rs-from" title="入库时间起（北京时间）">
+          <input type="date" id="rs-to" title="入库时间止（北京时间）">
+          <button class="ghost" id="rs-reset">重置</button>
+          <span class="note" id="rs-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="rs-table">
+          <thead><tr><th>url</th><th>组</th><th>域名</th><th>host</th><th>ip</th><th class="num">端口</th><th>协议</th><th class="num">状态码</th><th>标题</th><th>备案号</th><th>主体</th><th>省份</th><th>轮次</th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="pager" id="rs-pager"></div>
+          <div class="pager"><label class="sizelabel">每页
+            <select id="rs-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- 查询历史 -->
+    <section class="view" data-view="history" hidden>
+      <section class="card">
+        <header><h3>查询历史</h3><span class="grow"></span>
+          <button class="xs" id="hi-export">导出 CSV</button></header>
+        <div class="filter-bar">
+          <select id="hi-group"></select>
+          <input type="search" placeholder="综合搜索 域名/错误/备注" id="hi-q" class="w160">
+          <select id="hi-platform"><option value="">全部平台</option><option>quake</option><option>fofa</option></select>
+          <select id="hi-status"><option value="">全部状态</option><option value="0">成功</option><option value="1">部分完成</option><option value="2">失败</option></select>
+          <select id="hi-key"></select>
+          <input type="text" placeholder="错误/备注关键词" id="hi-errkw" class="w120">
+          <input type="date" id="hi-from" title="开始时间起（北京时间）">
+          <input type="date" id="hi-to" title="开始时间止（北京时间）">
+          <button class="ghost" id="hi-reset">重置</button>
+          <span class="note" id="hi-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="hi-table">
+          <thead><tr><th>组</th><th>域名</th><th>状态</th><th class="num">命中</th><th class="num">拉取</th><th class="num">消耗</th><th>Key</th><th>错误/备注</th><th>原始</th><th>开始</th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="pager" id="hi-pager"></div>
+          <div class="pager"><label class="sizelabel">每页
+            <select id="hi-size" class="sizesel"><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> 条</label></div>
+      </section>
+    </section>
+
+    <!-- 任务与调度 -->
+    <section class="view" data-view="tasks" hidden>
+      <section class="card">
+        <header><h3>任务</h3><span class="grow"></span><button class="primary xs" id="tk-new">新建任务</button></header>
+        <div class="table-wrap"><table class="data-table" id="tk-table">
+          <thead><tr><th class="num">ID</th><th>组</th><th class="num">策略</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+      </section>
+      <section class="card">
+        <header><h3>调度</h3><span class="grow"></span><button class="primary xs" id="sc-new">新建调度</button></header>
+        <div class="table-wrap"><table class="data-table" id="sc-table">
+          <thead><tr><th>名称</th><th class="num">任务</th><th>组</th><th>下次执行</th><th class="num">周期(天)</th><th>状态</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+      </section>
+    </section>
+
+    <!-- API Key -->
+    <section class="view" data-view="keys" hidden>
+      <section class="card">
+        <header><h3>API Key</h3><span class="grow"></span>
+          <button class="xs" id="ky-credit-all">批量查余额</button>
+          <button class="primary xs" id="ky-new">新增 Key</button></header>
+        <div class="table-wrap"><table class="data-table" id="ky-table">
+          <thead><tr><th>名称</th><th>平台</th><th>Token</th><th class="num">顺序</th><th>启用</th><th class="num">上限</th><th class="num">已耗</th><th class="num">余额</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+      </section>
+    </section>
+
+    <!-- 黑名单 -->
+    <section class="view" data-view="blacklist" hidden>
+      <section class="card">
+        <header><h3>黑名单</h3><span class="grow"></span>
+          <button class="xs" id="bl-export">导出 CSV</button>
+          <button class="xs danger" id="bl-clear">清空</button>
+          <button class="primary xs" id="bl-new">添加</button></header>
+        <div class="filter-bar">
+          <input type="search" placeholder="搜索域名…" id="bl-q">
+          <button class="ghost" id="bl-reset">重置</button>
+          <span class="note" id="bl-count"></span>
+        </div>
+        <div class="table-wrap"><table class="data-table" id="bl-table">
+          <thead><tr><th class="w30"><input type="checkbox" id="bl-sel-all" title="全选/取消本页"></th><th>域名</th><th>加入时间</th><th class="col-actions"></th></tr></thead>
+          <tbody></tbody></table></div>
+        <div class="batch-bar" id="bl-batch" hidden>
+          <span>已选 <b id="bl-sel-count">0</b> 项</span>
+          <button class="xs" id="bl-b-remove">解除黑名单</button>
+          <button class="xs" id="bl-b-export">导出选中</button>
+          <button class="xs ghost" id="bl-b-clear">取消选择</button>
+        </div>
+      </section>
+    </section>
+
+    <!-- 扫描策略 -->
+    <section class="view" data-view="policy" hidden>
+      <section class="card">
+        <header><h3>扫描策略</h3></header>
+        <div class="form pad" id="pl-form">
+          <label>回看时长 window_days（天）<input type="number" id="pl-window" min="0" placeholder="留空 = 全量">
+            <span class="hint">空 = 全量（最早 → 现在）；改小可拆分大域名查询</span></label>
+          <label>单页大小 page_size<input type="number" id="pl-page" min="1" value="100"></label>
+          <label>最大翻页 max_pages<input type="number" id="pl-maxp" min="1" value="500">
+            <span class="hint">累计翻满即停，剩余资产留待下轮，防打穿积分</span></label>
+          <label class="chk"><input type="checkbox" id="pl-enabled" checked> 启用策略</label>
+          <div class="actions"><button class="primary" id="pl-save">保存</button></div>
+        </div>
+      </section>
+    </section>
+  </div>
+</div>
+
+<!-- 模态层 -->
+<div class="veil" data-modal id="modal-veil" hidden>
+  <div class="dialog" id="modal-dialog">
+    <header><h3 id="modal-title">标题</h3><div class="hint" id="modal-hint"></div></header>
+    <div class="body" id="modal-body"></div>
+    <footer><span class="grow"></span>
+      <button id="modal-cancel">取消</button>
+      <button class="primary" id="modal-ok">确定</button></footer>
+  </div>
+</div>
+<div id="toasts"></div>
+
+<!-- 凭证录入 -->
+<div class="veil" id="cred-veil" hidden>
+  <div class="dialog">
+    <header><h3>访问凭证</h3><div class="hint">服务端已启用鉴权，请录入 API Key</div></header>
+    <div class="body"><input type="password" id="cred-input" placeholder="API Key" style="width:100%">
+      <div class="hint bad" id="cred-err" hidden></div></div>
+    <footer><span class="grow"></span><button class="primary" id="cred-ok">保存并重试</button></footer>
+  </div>
+</div>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>

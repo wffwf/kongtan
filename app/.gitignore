@@ -1,0 +1,7 @@
+domains.db
+domains.db-*
+*.exe
+kongtan-server*
+dist/
+
+raw/

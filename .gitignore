@@ -1,0 +1,15 @@
+# 产物与敏感文件
+app/domains.db
+app/domains.db-*
+app/*.exe
+app/kongtan-server*
+app/dist/
+app/raw/
+app/server/
+
+# 过程文件
+debug/
+_work/
+__pycache__/
+reference/fofa介绍/_work/
+reference/fofa介绍/output/
