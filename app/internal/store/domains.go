@@ -216,6 +216,8 @@ func ParsePriority(s string) (int, bool, error) {
 // ImportDomains 批量导入：逐行解析组名（不存在自动创建，NOCASE 复用）、
 // 规范化域名（拒 IP）、priority 默认中。返回统计与拒绝明细。
 func (s *Store) ImportDomains(fallbackGroupID int64, rows []ImportRow, source string) (added, dup int, rejected []map[string]string, groupsCreated []string, err error) {
+	rejected = []map[string]string{}
+	groupsCreated = []string{}
 	for _, r := range rows {
 		line := strings.TrimSpace(r.Domain)
 		if line == "" {

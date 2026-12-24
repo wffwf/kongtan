@@ -311,7 +311,7 @@ erDiagram
 | `source_url` | TEXT | 可空 | 所在资产的 url（从哪条记录挖出） |
 | `category` | TEXT | 非空 | 资源类别：img / other / iframe / script / http_path / url_load |
 | `url` | TEXT | 非空 | 资源地址 |
-| `is_inner` | INTEGER | 非空 | **本地归属判定**（Quake 平台的 is_inner 已弃用——其口径是"引用关系"而非资产归属，如 beian.miit.gov.cn 被平台判站内）：资源 URL 的 host 是否落在所属域名的域树内（相等或以其为后缀）→ 1 站内，否则 0 站外；`data:` 内联资源与路径类（http_path/url_load）判站内；无法解析 host 判站外 |
+| `is_inner` | INTEGER | 非空 | **本地归属判定**（已落地引擎与存量重算；Quake 平台的 is_inner 已弃用——其口径是"引用关系"而非资产归属，如 beian.miit.gov.cn、image.suxiaoban.com 被平台判站内/站外混乱）：资源 URL 的 host 是否落在所属域名的域树内（相等或以其为后缀）→ 1 站内，否则 0 站外；`data:` 内联资源与路径类（http_path/url_load）判站内；无法解析 host 判站外 |
 | `first_seen` | TEXT | 非空 | 首次被观测时间 = 首次解析时**所在记录的 Quake `time`**（平台采集时间，非本地写入时间） |
 | `last_seen` | TEXT | 非空 | 最近被观测时间 = 最近解析时所在记录的 Quake `time`（同资源 UPSERT 刷新） |
 | UNIQUE | `(domain_id, source_url, category, url)` | | 同资产同类别同 URL 只留一条，UPSERT 刷新 last_seen |
@@ -389,7 +389,7 @@ MCP（Model Context Protocol）服务器端点的鉴权凭证，供 AI 客户端
 
 ### 2.12 `other_assets` 其他资产（人工录入）
 
-人工输入/导入的资产，纯网址格式（如 `https://www.yzrc.net/company/c_show-id_2101847448.html`、`http://dicht.luskan.familyds.net:8096/web/index.html`）。
+人工输入/导入的资产，纯网址格式（如 `https://www.yzrc.net/company/c_show-id_2101847448.html`、`http://dicht.luskan.familyds.net:8096/web/index.html`）；**支持 IP 形式**（如 `https://221.178.210.24:8090/path/filename.html`，host 提取为 `221.178.210.24:8090`）。
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |

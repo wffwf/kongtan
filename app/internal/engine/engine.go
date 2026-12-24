@@ -537,7 +537,7 @@ pageLoop:
 		e.archiveRaw(historyID, key.Platform, dom.Domain, rawRecords)
 		// link 资源线索入库（仅 Quake 有 service.http.link 结构；FOFA 无此结构跳过）
 		if key.Platform == "quake" && len(rawRecords) > 0 {
-			e.upsertLinkResources(dom.ID, historyID, rawRecords)
+			e.upsertLinkResources(dom.ID, historyID, dom.Domain, rawRecords)
 		}
 	}
 	_ = remark

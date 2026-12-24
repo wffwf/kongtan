@@ -629,8 +629,11 @@ func (s *Store) ListAssets(f AssetFilter, p Page) ([]AssetRow, int, error) {
 		args = append(args, f.Domain)
 	}
 	if f.Keyword != "" {
-		where += " AND d.domain LIKE ?"
-		args = append(args, "%"+f.Keyword+"%")
+		// 关键词匹配 url/host/域名 三列——子域资产（如 12ae....api.obs.zjcloud.com）的
+		// 关键词可能只出现在 url/host 中，而不在所属域名（zjcloud.com）里
+		kw := "%" + f.Keyword + "%"
+		where += " AND (r.url LIKE ? OR r.host LIKE ? OR d.domain LIKE ?)"
+		args = append(args, kw, kw, kw)
 	}
 	base := `SELECT r.domain_id, g.name AS group_name, d.domain, r.url, r.host, r.title, r.status_code,
 		r.licence, r.unit, r.ip, r.port, r.service_name, r.created_at AS last_seen, r.history_id, r.id AS result_id,
@@ -834,6 +837,64 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// RecalcLinkInner 存量重算 link_resources.is_inner（本地归属判定）。
+// 遍历每行，资源 host 与所属域名做域树匹配；data:/非完整URL 判站内。
+func (s *Store) RecalcLinkInner() (updated int64, err error) {
+	rows, err := s.db.Query(`SELECT l.id, l.url, d.domain FROM link_resources l
+		JOIN domains d ON d.id = l.domain_id`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var updates []struct {
+		id   int64
+		ival int
+	}
+	for rows.Next() {
+		var id int64
+		var url, domain string
+		if err := rows.Scan(&id, &url, &domain); err != nil {
+			return 0, err
+		}
+		lu := strings.ToLower(url)
+		var iv int
+		switch {
+		case strings.HasPrefix(lu, "data:"):
+			iv = 1 // data: 内联资源
+		case !strings.Contains(lu, "://"):
+			iv = 1 // 路径类天然站内
+		default:
+			u := strings.TrimPrefix(strings.TrimPrefix(lu, "https://"), "http://")
+			if i := strings.IndexAny(u, "/?#"); i >= 0 {
+				u = u[:i]
+			}
+			u = strings.TrimSuffix(u, "/")
+			h := strings.ToLower(u)
+			dl := strings.ToLower(domain)
+			if h == dl || strings.HasSuffix(h, "."+dl) {
+				iv = 1
+			} else {
+				iv = 0
+			}
+		}
+		updates = append(updates, struct {
+			id   int64
+			ival int
+		}{id, iv})
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	for _, u := range updates {
+		if _, err := s.db.Exec(`UPDATE link_resources SET is_inner = ? WHERE id = ?`, u.ival, u.id); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	return updated, nil
+}
+
 // UpsertLinkResource 资源线索入库（UNIQUE 冲突刷新 last_seen 取更晚）。
 func (s *Store) UpsertLinkResource(domainID, historyID int64, sourceURL, category, url string, isInner *int, seenAt string) error {
 	_, err := s.db.Exec(`INSERT INTO link_resources
@@ -889,6 +950,7 @@ func ParseOtherAssetURL(raw string) (url, host string, err error) {
 
 // ImportOtherAssets 批量导入：去重键 (group_id, url)，冲突刷新 last_seen。
 func (s *Store) ImportOtherAssets(groupID int64, urls []string, imported bool) (added, dup int, rejected []map[string]string, err error) {
+	rejected = []map[string]string{}
 	now := Now()
 	for _, raw := range urls {
 		u, host, perr := ParseOtherAssetURL(raw)
@@ -1006,19 +1068,39 @@ func (s *Store) resolveDomain(host string) (string, bool) {
 	return host, false
 }
 
+// mcpHostFromURL 从 URL 提取 host（:8080 端口保留，路径剥离）。
+func mcpHostFromURL(raw string) string {
+	u := strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
+	if i := strings.IndexAny(u, "/?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.ToLower(strings.TrimSuffix(u, "/"))
+}
+
 // MCPAllQuery 明细 URL 去重合并（三视图合并：results/assets/other-assets 的 url）。
 func (s *Store) MCPAllQuery(host string) ([]map[string]any, error) {
 	dom, exact := s.resolveDomain(host)
 	out := []map[string]any{}
-	domainCond := " AND d.domain = ?"
-	domainArg := dom
-	if !exact {
-		domainCond = " AND d.domain LIKE ?"
+	var domainArg any
+	if exact {
+		domainArg = dom
+	} else {
 		domainArg = "%" + dom + "%"
 	}
-	// results 明细 url（去重，取最新）
-	rows, err := s.db.Query(`SELECT DISTINCT trim(r.url, '/') FROM query_results r
-		JOIN domains d ON d.id = r.domain_id WHERE r.url IS NOT NULL AND r.url <> ''`+domainCond, domainArg)
+	// results 明细 url（去重，取最新）；模糊时数据列直查（url/host/域名 任一命中）
+	var resSQL string
+	var resArgs []any
+	if exact {
+		resSQL = `SELECT DISTINCT trim(r.url, '/') FROM query_results r
+			JOIN domains d ON d.id = r.domain_id WHERE r.url IS NOT NULL AND r.url <> '' AND d.domain = ?`
+		resArgs = []any{domainArg}
+	} else {
+		resSQL = `SELECT DISTINCT trim(r.url, '/') FROM query_results r
+			JOIN domains d ON d.id = r.domain_id WHERE r.url IS NOT NULL AND r.url <> '' AND
+			(r.url LIKE ? OR r.host LIKE ? OR d.domain LIKE ?)`
+		resArgs = []any{domainArg, domainArg, domainArg}
+	}
+	rows, err := s.db.Query(resSQL, resArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1029,10 +1111,9 @@ func (s *Store) MCPAllQuery(host string) ([]map[string]any, error) {
 		}
 	}
 	rows.Close()
-	// other-assets url
-	rows, err = s.db.Query(`SELECT DISTINCT oa.url FROM other_assets oa
-		JOIN domain_groups g ON g.id = oa.group_id
-		JOIN domains d ON d.group_id = g.id WHERE 1=1`+strings.Replace(domainCond, "d.domain", "d.domain", 1), domainArg)
+	// other-assets：直查 other_assets 表（url/host 双匹配，IP 形式资产可命中）
+	oaPat := "%" + host + "%"
+	rows, err = s.db.Query(`SELECT DISTINCT url FROM other_assets WHERE url LIKE ? OR LOWER(host) LIKE ? ORDER BY url LIMIT 500`, oaPat, host+"%")
 	if err == nil {
 		for rows.Next() {
 			var u string
@@ -1046,12 +1127,18 @@ func (s *Store) MCPAllQuery(host string) ([]map[string]any, error) {
 }
 
 // MCPAssetsQuery 资产视图（URL 归一化去重，每资产最新一轮）。
+// 匹配语义：精确域名命中 domains 时按域名树过滤；否则数据列直查（url 子串 / host 前缀），
+// 子域输入（如 ai.cmccopen.cn）可直接命中挂在其父域名下的明细。
 func (s *Store) MCPAssetsQuery(host string) ([]map[string]any, error) {
 	dom, exact := s.resolveDomain(host)
-	domainCond := " AND d.domain = ?"
-	if !exact {
-		domainCond = " AND d.domain LIKE ?"
-		dom = "%" + dom + "%"
+	var domainCond string
+	args := []any{}
+	if exact {
+		domainCond = " AND d.domain = ?"
+		args = append(args, dom)
+	} else {
+		domainCond = " AND (r.url LIKE ? OR r.host LIKE ?)"
+		args = append(args, "%"+dom+"%", dom+"%")
 	}
 	q := `SELECT group_name, domain, url, title, status_code, licence, unit, ip, port, service_name, last_seen
 		FROM (
@@ -1068,7 +1155,7 @@ func (s *Store) MCPAssetsQuery(host string) ([]map[string]any, error) {
 				WHERE r.url IS NOT NULL AND r.url <> ''` + domainCond + `
 			)
 		) WHERE rn = 1 ORDER BY domain, url_key LIMIT 500`
-	rows, err := s.db.Query(q, dom)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1090,17 +1177,22 @@ func (s *Store) MCPAssetsQuery(host string) ([]map[string]any, error) {
 }
 
 // MCPLinksQuery 资源线索（仅站内 is_inner=1，资源 URL 去重）。
+// 匹配语义：精确域名命中按域名树过滤；否则数据列直查（资源 url / 来源资产 子串）。
 func (s *Store) MCPLinksQuery(host string) ([]map[string]any, error) {
 	dom, exact := s.resolveDomain(host)
-	domainCond := " AND d.domain = ?"
-	if !exact {
-		domainCond = " AND d.domain LIKE ?"
-		dom = "%" + dom + "%"
+	var domainCond string
+	args := []any{}
+	if exact {
+		domainCond = " AND d.domain = ?"
+		args = append(args, dom)
+	} else {
+		domainCond = " AND (l.url LIKE ? OR l.source_url LIKE ?)"
+		args = append(args, "%"+dom+"%", "%"+dom+"%")
 	}
 	q := `SELECT DISTINCT l.url FROM link_resources l
 		JOIN domains d ON d.id = l.domain_id
 		WHERE l.is_inner = 1` + domainCond + ` ORDER BY l.url LIMIT 500`
-	rows, err := s.db.Query(q, dom)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1116,25 +1208,31 @@ func (s *Store) MCPLinksQuery(host string) ([]map[string]any, error) {
 }
 
 // MCPOtherAssetsQuery 其他资产 URL（去重）。
-func (s *Store) MCPOtherAssetsQuery(host string) ([]map[string]any, error) {
-	dom, exact := s.resolveDomain(host)
-	domainCond := " AND d.domain = ?"
-	if !exact {
-		domainCond = " AND d.domain LIKE ?"
-		dom = "%" + dom + "%"
+// 直接查 other_assets 表本身（url 或 host 匹配，host 含端口形态），
+// 不绕道 domains——IP 形式资产不在 domains 表中，绕道会导致永远查不到。
+// 输入语义：输入含 "://" 视为 url（子串匹配 url）；否则视为 host/ip（匹配 host 精确、host 前缀(带端口) 或 url 子串）。
+func (s *Store) MCPOtherAssetsQuery(input string) ([]map[string]any, error) {
+	input = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(input), "/"))
+	isURL := strings.Contains(input, "://")
+	q := `SELECT DISTINCT url FROM other_assets WHERE url LIKE ? OR LOWER(host) LIKE ? ORDER BY url LIMIT 500`
+	urlPat := "%" + input + "%"
+	hostPat := input + "%"
+	if isURL {
+		// url 输入：全串子串匹配 url 列；host 列匹配其 host 部分
+		urlPat = "%" + mcpHostFromURL(input) + "%"
+		hostPat = mcpHostFromURL(input) + "%"
 	}
-	q := `SELECT DISTINCT oa.url FROM other_assets oa
-		JOIN domain_groups g ON g.id = oa.group_id
-		JOIN domains d ON d.group_id = g.id WHERE 1=1` + domainCond + ` ORDER BY oa.url LIMIT 500`
-	rows, err := s.db.Query(q, dom)
+	rows, err := s.db.Query(q, urlPat, hostPat)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
+	seen := map[string]bool{}
 	for rows.Next() {
 		var u string
-		if err := rows.Scan(&u); err == nil && u != "" {
+		if err := rows.Scan(&u); err == nil && u != "" && !seen[u] {
+			seen[u] = true
 			out = append(out, map[string]any{"source": "other_assets", "url": u})
 		}
 	}

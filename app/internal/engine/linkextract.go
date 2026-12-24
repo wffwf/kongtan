@@ -10,7 +10,7 @@ import (
 
 // linkResources 解析入库：从 Quake 原始记录提取 service.http.link 资源与路径字段，
 // 移植 reference/link_resources_import.py 的口径（DATABASE.md §2.10 定稿）：
-// 无 md5；is_inner 三态（平台值优先，缺失本地 host 后缀比对补判 NULL 行）；
+// 无 md5；is_inner 为本地归属判定（Quake 平台值已弃用——其口径是"引用关系"而非资产归属）；
 // first/last_seen 取所在记录的 Quake time；UPSERT 冲突仅刷新 last_seen；FOFA 无此结构跳过。
 
 // LinkHit 单条资源线索。
@@ -35,27 +35,18 @@ func deepGetStr(rec map[string]any, path string) string {
 func extractLinkHits(rec map[string]any) []LinkHit {
 	var out []LinkHit
 	seen := map[string]bool{}
-	push := func(cat, u string, isInner any) {
+	push := func(cat, u string) {
 		if u == "" || seen[u] {
 			return
 		}
 		seen[u] = true
-		hit := LinkHit{Category: cat, URL: u}
-		switch v := isInner.(type) {
-		case bool:
-			b := 0
-			if v {
-				b = 1
-			}
-			hit.IsInner = &b
-		}
-		out = append(out, hit)
+		out = append(out, LinkHit{Category: cat, URL: u}) // is_inner 由归属判定统一计算
 	}
 
 	var walk func(node map[string]any, cat string)
 	walk = func(node map[string]any, cat string) {
 		if u, ok := node["url"].(string); ok && u != "" {
-			push(cat, u, node["is_inner"])
+			push(cat, u)
 		}
 		for k, v := range node {
 			if k == "url" {
@@ -69,7 +60,7 @@ func extractLinkHits(rec map[string]any) []LinkHit {
 					if m, ok := it.(map[string]any); ok {
 						walk(m, cat)
 					} else if s, ok := it.(string); ok && s != "" {
-						push(cat, s, nil)
+						push(cat, s)
 					}
 				}
 			}
@@ -104,31 +95,17 @@ func extractLinkHits(rec map[string]any) []LinkHit {
 	return out
 }
 
-// assetHosts 收集记录自身的 host 候选（is_inner 兜底比对用）。
-func assetHosts(rec map[string]any) []string {
-	var hosts []string
-	for _, k := range []string{"service.http.host", "domain", "hostname", "ip"} {
-		if v := deepGetStr(rec, k); v != "" {
-			hosts = append(hosts, v)
-		}
-	}
-	return hosts
-}
-
-// judgeInner is_inner 兜底：资源 host 与资产 host 的注册域后缀匹配 → 站内，否则站外。
-func judgeInner(resourceHost string, hosts []string) int {
-	rh := strings.ToLower(resourceHost)
-	if rh == "" {
+// judgeInner is_inner 本地归属判定：资源 host 落在所属域名（domains.domain）的域树内
+// （相等或以其为后缀）→ 站内(1)；否则站外(0)。Quake 平台的 is_inner 已弃用——
+// 其口径是"引用关系"而非资产归属（实测 beian.miit.gov.cn、image.suxiaoban.com 等被误判）。
+func judgeInner(resourceHost, ownerDomain string) int {
+	rh := strings.ToLower(strings.TrimSpace(resourceHost))
+	od := strings.ToLower(strings.TrimSpace(ownerDomain))
+	if rh == "" || od == "" {
 		return 0
 	}
-	for _, ah := range hosts {
-		s := strings.ToLower(ah)
-		if s == "" {
-			continue
-		}
-		if rh == s || strings.HasSuffix(rh, regSuffix(s)) || strings.HasSuffix(s, regSuffix(rh)) {
-			return 1
-		}
+	if rh == od || strings.HasSuffix(rh, "."+od) {
+		return 1
 	}
 	return 0
 }
@@ -150,7 +127,7 @@ func parseQuakeTime(raw string) string {
 }
 
 // upsertLinkResources 把一轮解析出的资源线索入库（UPSERT，冲突刷新 last_seen 取更晚 time）。
-func (e *Engine) upsertLinkResources(domainID, historyID int64, recs []json.RawMessage) {
+func (e *Engine) upsertLinkResources(domainID, historyID int64, ownerDomain string, recs []json.RawMessage) {
 	if len(recs) == 0 {
 		return
 	}
@@ -163,7 +140,6 @@ func (e *Engine) upsertLinkResources(domainID, historyID int64, recs []json.RawM
 		if len(hits) == 0 {
 			continue
 		}
-		hosts := assetHosts(rec)
 		sourceURL := deepGetStr(rec, "service.http.url")
 		if sourceURL == "" {
 			sourceURL = deepGetStr(rec, "url")
@@ -173,21 +149,27 @@ func (e *Engine) upsertLinkResources(domainID, historyID int64, recs []json.RawM
 		}
 		seenAt := parseQuakeTime(deepGetStr(rec, "time"))
 		for _, h := range hits {
-			inner := h.IsInner
-			if inner == nil {
-				rh := ""
-				if u, err := parseURLHost(h.URL); err == nil {
-					rh = u
-				}
-				iv := judgeInner(rh, hosts)
-				inner = &iv
+			// is_inner：本地归属判定（Quake 平台值弃用）；路径类 LinkHit 自带站内标记
+			iv := judgeInner(mcpHostFromURL(h.URL), ownerDomain)
+			if h.IsInner != nil && *h.IsInner == 1 {
+				iv = 1 // 路径类天然站内
 			}
+			inner := &iv
 			if err := e.st.UpsertLinkResource(domainID, historyID, sourceURL, h.Category, h.URL, inner, seenAt); err != nil {
 				log.Printf("[links] 入库失败: %v", err)
 				return
 			}
 		}
 	}
+}
+
+// mcpHostFromURL 从 URL 提取 host（与 store 侧同语义；端口保留）。
+func mcpHostFromURL(raw string) string {
+	u := strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
+	if i := strings.IndexAny(u, "/?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.ToLower(strings.TrimSuffix(u, "/"))
 }
 
 func parseURLHost(raw string) (string, error) {
