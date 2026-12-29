@@ -18,20 +18,20 @@ type QuakeAdapter struct {
 
 func (a *QuakeAdapter) Name() string { return "quake" }
 
-func (a *QuakeAdapter) Count(token, domain string, start, end string) (crawler.CountResult, error) {
-	r, err := a.Client.Count(token, domain, start, end)
+func (a *QuakeAdapter) Count(token, domain string, start, end string, assetType ...string) (crawler.CountResult, error) {
+	r, err := a.Client.Count(token, domain, start, end, assetType...)
 	return crawler.CountResult{Total: r.Total}, err
 }
 
-func (a *QuakeAdapter) ScrollFirst(token, domain string, size int, start, end string, limit int) (crawler.PageResult, error) {
-	sp, err := a.Client.ScrollFirst(token, domain, size, start, end, limit)
+func (a *QuakeAdapter) ScrollFirst(token, domain string, size int, start, end string, limit int, assetType ...string) (crawler.PageResult, error) {
+	sp, err := a.Client.ScrollFirst(token, domain, size, start, end, limit, assetType...)
 	if err != nil {
 		return crawler.PageResult{}, err
 	}
 	return a.toPage(sp), nil
 }
 
-func (a *QuakeAdapter) ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string) (crawler.PageResult, error) {
+func (a *QuakeAdapter) ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string, assetType ...string) (crawler.PageResult, error) {
 	if nextToken == "" {
 		return crawler.PageResult{}, nil
 	}

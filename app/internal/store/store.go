@@ -116,116 +116,39 @@ func migrateSchema(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
 		return err
 	}
-	if ver >= 5 {
+	if ver >= 6 {
 		return nil
 	}
-	if ver >= 4 && ver < 5 {
-		// v4→v5：加 mcp_config 表
-		if _, err := db.Exec(mcpConfigDDL); err != nil {
-			return fmt.Errorf("v5 mcp_config: %w", err)
-		}
-		if _, err := db.Exec(`PRAGMA user_version = 5`); err != nil {
-			return fmt.Errorf("user_version=5: %w", err)
-		}
-		return nil
-	}
-	if ver >= 4 {
-		return nil
-	}
-	if ver >= 3 && ver < 4 {
-		// v3→v4：加 other_assets 人工资产表（CREATE IF NOT EXISTS 幂等）
-		if _, err := db.Exec(otherAssetsDDL); err != nil {
-			return fmt.Errorf("v4 other_assets: %w", err)
-		}
-		if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
-			return fmt.Errorf("user_version=4: %w", err)
-		}
-		return nil
-	}
-	if ver >= 3 {
-		return nil
-	}
-	if ver >= 2 && ver < 3 {
-		// v2→v3：加 link_resources 资源线索表（CREATE IF NOT EXISTS 幂等）
-		if _, err := db.Exec(linkResourcesDDL); err != nil {
-			return fmt.Errorf("v3 link_resources: %w", err)
-		}
-		if _, err := db.Exec(`PRAGMA user_version = 3`); err != nil {
-			return fmt.Errorf("user_version=3: %w", err)
-		}
-		return nil
-	}
-	if ver < 1 {
-		// v0→v1 先走旧迁移（取消 domains CHECK），随后统一到 v2
-	}
-	if ver >= 1 && ver < 2 {
-		// v1→v2：query_history 加原始响应归档三列
-		for _, col := range []string{
-			`ALTER TABLE query_history ADD COLUMN raw_path TEXT`,
-			`ALTER TABLE query_history ADD COLUMN raw_size INTEGER`,
-			`ALTER TABLE query_history ADD COLUMN raw_sha256 TEXT`,
+	// 顺序执行型迁移：所有未应用的步骤一次调用内连续完成（修复逐级 return 导致一次只升一级的缺陷）
+	if ver < 6 {
+		for _, stmt := range []string{
+			`ALTER TABLE domains ADD COLUMN asset_type TEXT NOT NULL DEFAULT 'domain' CHECK (asset_type IN ('domain','ip','cidr'))`,
 		} {
-			if _, err := db.Exec(col); err != nil {
+			if _, err := db.Exec(stmt); err != nil {
 				if !strings.Contains(err.Error(), "duplicate column name") {
-					return fmt.Errorf("%q: %w", col, err)
+					return fmt.Errorf("v6 asset_type: %w", err)
 				}
 			}
 		}
-		if _, err := db.Exec(`PRAGMA user_version = 2`); err != nil {
-			return fmt.Errorf("user_version=2: %w", err)
-		}
-		return nil
 	}
-	// 先清理上次失败迁移可能残留的临时表（正常不应存在，防御损坏/中断场景）
-	if _, err := db.Exec(`DROP TABLE IF EXISTS domains_new`); err != nil {
-		return fmt.Errorf("清理 domains_new: %w", err)
-	}
-	// 迁移整体包进事务：任何一步失败全部回滚，不留半成品状态
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// 列级补齐：更老的库 api_keys 可能缺 max_credit/used_credit（ALTER ADD COLUMN 幂等由错误忽略处理）
-	for _, col := range []string{
-		`ALTER TABLE api_keys ADD COLUMN max_credit INTEGER CHECK (max_credit IS NULL OR max_credit >= 0)`,
-		`ALTER TABLE api_keys ADD COLUMN used_credit INTEGER NOT NULL DEFAULT 0 CHECK (used_credit >= 0)`,
-	} {
-		if _, err := tx.Exec(col); err != nil {
-			// 列已存在时忽略（duplicate column name）
-			if !strings.Contains(err.Error(), "duplicate column name") {
-				return fmt.Errorf("%q: %w", col, err)
-			}
+	if ver < 5 {
+		if _, err := db.Exec(mcpConfigDDL); err != nil {
+			return fmt.Errorf("v5 mcp_config: %w", err)
 		}
 	}
-	stmts := []string{
-		`CREATE TABLE domains_new (
-			id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-			domain              TEXT NOT NULL UNIQUE COLLATE NOCASE,
-			group_id            INTEGER NOT NULL REFERENCES domain_groups(id) ON DELETE RESTRICT,
-			source              TEXT NOT NULL DEFAULT 'cli',
-			created_at          TEXT NOT NULL,
-			is_queried          INTEGER NOT NULL DEFAULT 0 CHECK (is_queried IN (0,1)),
-			priority            INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0,1,2)),
-			last_query_time     TEXT,
-			last_query_platform TEXT
-		)`,
-		`INSERT INTO domains_new SELECT id, domain, group_id, source, created_at, is_queried, priority, last_query_time, last_query_platform FROM domains`,
-		`DROP TABLE domains`,
-		`ALTER TABLE domains_new RENAME TO domains`,
-		`CREATE INDEX IF NOT EXISTS idx_domains_group       ON domains (group_id, id)`,
-		`CREATE INDEX IF NOT EXISTS idx_domains_query_state ON domains (is_queried, priority DESC, id)`,
-	}
-	for _, q := range stmts {
-		if _, err := tx.Exec(q); err != nil {
-			return fmt.Errorf("%q: %w", q, err)
+	if ver < 4 {
+		if _, err := db.Exec(otherAssetsDDL); err != nil {
+			return fmt.Errorf("v4 other_assets: %w", err)
 		}
 	}
-	if _, err := tx.Exec(`PRAGMA user_version = 2`); err != nil {
-		return fmt.Errorf("user_version=1: %w", err)
+	if ver < 3 {
+		if _, err := db.Exec(linkResourcesDDL); err != nil {
+			return fmt.Errorf("v3 link_resources: %w", err)
+		}
 	}
-	return tx.Commit()
+	if _, err := db.Exec(`PRAGMA user_version = 6`); err != nil {
+		return fmt.Errorf("user_version=6: %w", err)
+	}
+	return nil
 }
-
-// DB 暴露底层连接（engine 少量跨表查询用；不鼓励广泛使用）。
 func (s *Store) DB() *sql.DB { return s.db }

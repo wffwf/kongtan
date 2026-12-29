@@ -1,6 +1,8 @@
 package store
 
 import (
+	"strconv"
+
 	"fmt"
 	"strings"
 )
@@ -47,60 +49,29 @@ func normalizeDomain(raw string) (string, error) {
 }
 
 func isIPAddr(s string) bool {
-	// IPv4：4 段，每段数值 0-255
-	if strings.Count(s, ".") == 3 {
-		parts := strings.Split(s, ".")
-		ok := true
-		for _, p := range parts {
-			if p == "" || len(p) > 3 {
-				ok = false
-				break
-			}
-			v := 0
-			for _, c := range p {
-				if c < '0' || c > '9' {
-					ok = false
-					break
-				}
-				v = v*10 + int(c-'0')
-			}
-			if !ok {
-				break
-			}
-			if len(p) > 1 && p[0] == '0' { // 前导零段视为非规范 IPv4，不拒绝域名校验路径（如 01.2.3.4 更可能是非法域名）
-				ok = false
-				break
-			}
-			if v > 255 {
-				ok = false
-				break
-			}
+	// 仅支持 IPv4：4 段，每段数值 0-255（IPv6 不在支持范围）
+	if strings.Count(s, ".") != 3 {
+		return false
+	}
+	for _, p := range strings.Split(s, ".") {
+		if p == "" || len(p) > 3 {
+			return false
 		}
-		if ok {
-			return true
+		v := 0
+		for _, c := range p {
+			if c < '0' || c > '9' {
+				return false
+			}
+			v = v*10 + int(c-'0')
+		}
+		if len(p) > 1 && p[0] == '0' {
+			return false
+		}
+		if v > 255 {
+			return false
 		}
 	}
-	// IPv6：含 ':' 且只含 hex 与 :（排除域名端口形式——normalizeDomain 已拆 host:port，
-	// 到这里多冒号只可能是 IPv6 或非法域名）
-	if strings.Contains(s, ":") {
-		hasColonHex := true
-		seenHex := false
-		for _, c := range s {
-			if c == ':' {
-				continue
-			}
-			if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
-				seenHex = true
-				continue
-			}
-			hasColonHex = false
-			break
-		}
-		if hasColonHex && seenHex {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 func validateHost(host string) error {
@@ -247,3 +218,50 @@ func digitEncode(d int) rune {
 
 // PunyTest 供测试验证 punycode 编码。
 func PunyTest(s string) string { return toPunycode(strings.ToLower(s)) }
+
+// isIPv4CIDR 校验 IPv4 段格式：a.b.c.d/前缀长度(0-32)，IP 部分须合法。
+func isIPv4CIDR(s string) bool {
+	ip, prefix, ok := strings.Cut(s, "/")
+	if !ok || !isIPAddr(ip) {
+		return false
+	}
+	pv, err := strconv.Atoi(prefix)
+	if err != nil || pv < 0 || pv > 32 {
+		return false
+	}
+	return true
+}
+
+// ValidateIPOrCIDR 校验 IPv4/CIDR 字面量。
+func ValidateIPOrCIDR(s string) error {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "."))
+	if isIPAddr(s) {
+		return nil
+	}
+	if isIPv4CIDR(s) {
+		return nil
+	}
+	return fmt.Errorf("非法 IPv4/CIDR 格式: %s", s)
+}
+
+// AssetType 识别输入的资产类型（domain/ip/cidr）。
+func AssetType(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.Contains(s, "://") { // URL 形态：提取主机名再判
+		s = s[strings.Index(s, "://")+3:]
+		if i := strings.IndexAny(s, "/?#"); i >= 0 {
+			s = s[:i]
+		}
+	}
+	s = strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(s), "/"), "."))
+	if strings.Contains(s, "/") && isIPv4CIDR(s) {
+		return "cidr"
+	}
+	if isIPAddr(s) {
+		return "ip"
+	}
+	if isIPv4CIDR(s) {
+		return "cidr"
+	}
+	return "domain"
+}

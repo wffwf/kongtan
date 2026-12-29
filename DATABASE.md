@@ -189,7 +189,8 @@ erDiagram
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
 | `id` | INTEGER | PK 自增 | 域名 id |
-| `domain` | TEXT | UNIQUE，COLLATE NOCASE，非空 | 规范化后的域名，全局唯一 |
+| `domain` | TEXT | UNIQUE，COLLATE NOCASE，非空 | 资产标识：域名行存域名；ip/cidr 行存 IP/CIDR 字面量（见 asset_type） |
+| `asset_type` | TEXT | 非空，默认 `'domain'`，CHECK ∈ {domain, ip, cidr} | 资产类型：决定引擎查询语句（`domain: "x"` / `ip: "x"`）；**仅 IPv4**（`ip` 存 IPv4，`cidr` 存 IPv4 段如 `1.2.3.0/24`），不支持 IPv6 |
 | `group_id` | INTEGER | 外键 → `domain_groups.id`，RESTRICT | 所属组 |
 | `source` | TEXT | 默认 `'cli'` | 来源标记（Web 导入写 `'web'`） |
 | `created_at` | TEXT | 非空 | 入库时间 |
@@ -200,7 +201,9 @@ erDiagram
 
 - **表级约束说明**：早期版本曾有表级 CHECK（`is_queried=0 OR last_query_time/platform 非空`），因与"重新扫描整组"功能冲突已移除——整组重查前把 `is_queried` 批量归 0，归 0 时保留 `last_query_time/platform` 作为上次查询留痕；既有库经 `user_version` 迁移自动取消。
 - **重新扫描重置规则**：任务/调度（含立即执行）触发时，先检查组内待查询队列（排除黑名单后）——**队列为空**才执行 `UPDATE domains SET is_queried=0 WHERE group_id=? AND is_queried=1` 整组进入下一轮重查；**队列非空则断点续跑，不重置**。
-- 规范化约定：统一小写、去首尾空白与结尾点、只取主机名（支持 URL/端口/userinfo）、IDN 转 punycode（RFC 3492 自实现）；`www.example.com` 与 `example.com` 视为不同域名；**仅接受域名格式，IPv4/IPv6 入库阶段直接拒绝**。
+- 规范化约定：统一小写、去首尾空白与结尾点、只取主机名（支持 URL/端口/userinfo）、IDN 转 punycode（RFC 3492 自实现）；`www.example.com` 与 `example.com` 视为不同域名。
+- **双轨校验（方案 F）**：导入按输入形态分流——域名形态走原校验（punycode）标 `asset_type='domain'`；**IPv4/CIDRv4 形态**走 IP 校验标 `'ip'/'cidr'`（不支持 IPv6），`domain` 列存 IP/段字面量。裸 IP 域名输入不再一律拒绝（域名管理展示类型标签）。
+- **IP/CIDR 查询语义**：`ip: "221.178.210.24"`（单 IP）与 `ip: "1.2.3.0/24"`（段扫描）；Quake/FOFA 语法均原生支持。CIDR 行视为一个资产（整段一轮查询），不做展开。
 - 索引：`(group_id, id)`、`(is_queried, priority DESC, id)`。`id` 用 AUTOINCREMENT，重复导入消耗自增号。
 
 ### 2.3 `api_keys` 平台凭证（多平台）
@@ -420,7 +423,7 @@ MCP（Model Context Protocol）服务器端点的鉴权凭证，供 AI 客户端
 | 唯一 | `other_assets (group_id, url)` | 人工资产去重键，重复导入刷新 last_seen |
 | 唯一 | `mcp_config.token` | MCP 鉴权 token，系统生成 |
 | 枚举 | `domains.is_queried` / `priority`、`api_keys.enabled`、`schedules.status`、`query_history.status` | 见各表 |
-| 迁移 | `PRAGMA user_version` | **v2**：v0→v1 取消 domains 表级 CHECK（重建表）；v1→v2 加 raw 三列；v3：加 `link_resources` 表；v4：加 `other_assets` 表；v5：加 `mcp_config` 表 |
+| 迁移 | `PRAGMA user_version` | **v2**：v0→v1 取消 domains 表级 CHECK（重建表）；v1→v2 加 raw 三列；v3：加 `link_resources` 表；v4：加 `other_assets` 表；v5：加 `mcp_config` 表；v6：domains 加 `asset_type` 列（存量置 domain，支持 IP/CIDR 混入，方案 F） |
 
 - SQLite 默认不检查外键，连接串已带 `_pragma=foreign_keys(1)`（modernc.org/sqlite 纯 Go 驱动，免 CGO 支持交叉编译）。
 

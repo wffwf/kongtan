@@ -255,7 +255,7 @@ async function renderDomains() {
   const sel = state.domains.selected || {};
   tb.innerHTML = (d.items || []).map(x => `<tr>
     <td><input type="checkbox" class="dm-sel" data-id="${x.id}" data-name="${esc(x.domain)}" ${sel[x.id] ? 'checked' : ''}></td>
-    <td>${esc(x.domain)}${blSet.has(x.domain.toLowerCase()) ? ' <span class="tag warn" title="在黑名单中，不参与待查询队列">黑名单</span>' : ''}</td>
+    <td>${esc(x.domain)}${blSet.has(x.domain.toLowerCase()) ? ' <span class="tag warn" title="在黑名单中，不参与待查询队列">黑名单</span>' : ''}${x.asset_type && x.asset_type !== 'domain' ? ` <span class="tag warn">${x.asset_type === 'cidr' ? 'IP段' : 'IP'}</span>` : ''}</td>
     <td>${esc(x.group_name)}</td>
     <td>${PRIORITY[x.priority] || x.priority}</td>
     <td><span class="tag ${x.is_queried ? 'ok' : 'neutral'}">${x.is_queried ? '已查询' : '待查询'}</span></td>

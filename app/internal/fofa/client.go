@@ -249,6 +249,16 @@ func BuildQuery(domain string) string {
 	return fmt.Sprintf("domain=%q", d)
 }
 
+// BuildQueryFor 按 asset_type 分流：domain → domain="x"；ip/cidr → ip="x"（FOFA 原生支持 CIDR）。
+func BuildQueryFor(assetType, asset string) string {
+	a := strings.TrimSpace(asset)
+	a = strings.Trim(a, `"`)
+	if assetType == "ip" || assetType == "cidr" {
+		return fmt.Sprintf("ip=%q", a)
+	}
+	return BuildQuery(a)
+}
+
 func qbase64(query string) string {
 	return base64.StdEncoding.EncodeToString([]byte(query))
 }
@@ -260,7 +270,7 @@ func (c *Client) Name() string { return "fofa" }
 // Fields 统一提取用字段（对标 quake 版 11 项；FOFA 无"备案主体"，unit 恒空）。
 const Fields = "link,host,ip,port,protocol,status_code,title,icp,country_name,region"
 
-func (c *Client) Count(token, domain string, start, end string) (crawler.CountResult, error) {
+func (c *Client) Count(token, domain string, start, end string, assetType ...string) (crawler.CountResult, error) {
 	var out crawler.CountResult
 	params := url.Values{
 		"key":     {token},
@@ -280,23 +290,27 @@ func (c *Client) Count(token, domain string, start, end string) (crawler.CountRe
 }
 
 // ScrollFirst 深度查询首页（FOFA 连续翻页接口）。
-func (c *Client) ScrollFirst(token, domain string, size int, start, end string, limit int) (crawler.PageResult, error) {
-	return c.scrollPage(token, domain, size, limit, "")
+func (c *Client) ScrollFirst(token, domain string, size int, start, end string, limit int, assetType ...string) (crawler.PageResult, error) {
+	return c.scrollPage(token, domain, size, limit, "", assetType...)
 }
 
 // ScrollNext 携带 next 游标取下一页。
-func (c *Client) ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string) (crawler.PageResult, error) {
+func (c *Client) ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string, assetType ...string) (crawler.PageResult, error) {
 	if nextToken == "" {
 		return crawler.PageResult{}, nil // 无游标即末页
 	}
-	return c.scrollPage(token, domain, size, limit, nextToken)
+	return c.scrollPage(token, domain, size, limit, nextToken, assetType...)
 }
 
-func (c *Client) scrollPage(token, domain string, size, limit int, next string) (crawler.PageResult, error) {
+func (c *Client) scrollPage(token, domain string, size, limit int, next string, assetType ...string) (crawler.PageResult, error) {
 	var out crawler.PageResult
+	at := "domain"
+	if len(assetType) > 0 && assetType[0] != "" {
+		at = assetType[0]
+	}
 	params := url.Values{
 		"key":     {token},
-		"qbase64": {qbase64(BuildQuery(domain))},
+		"qbase64": {qbase64(BuildQueryFor(at, domain))},
 		"fields":  {Fields},
 		"size":    {strconv.Itoa(clampSize(size, limit))},
 	}

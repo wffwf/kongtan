@@ -15,6 +15,7 @@ type DomainGroup struct {
 type Domain struct {
 	ID                int64   `json:"id"`
 	Domain            string  `json:"domain"`
+	AssetType         string  `json:"asset_type"`
 	GroupID           int64   `json:"group_id"`
 	GroupName         string  `json:"group_name,omitempty"`
 	Source            string  `json:"source"`

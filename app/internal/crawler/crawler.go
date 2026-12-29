@@ -41,9 +41,9 @@ func (i CreditInfo) Total() int64 { return i.Primary + i.Secondary }
 //   - UserInfo：余额查询，免积分/配额。
 type Client interface {
 	Name() string // "quake" / "fofa"，与 api_keys.platform 取值一致
-	Count(token, domain string, start, end string) (CountResult, error)
-	ScrollFirst(token, domain string, size int, start, end string, limit int) (PageResult, error)
-	ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string) (PageResult, error)
+	Count(token, domain string, start, end string, assetType ...string) (CountResult, error)
+	ScrollFirst(token, domain string, size int, start, end string, limit int, assetType ...string) (PageResult, error)
+	ScrollNext(token string, domain string, size int, start, end string, limit int, nextToken string, assetType ...string) (PageResult, error)
 	UserInfo(token string) (CreditInfo, error)
 }
 

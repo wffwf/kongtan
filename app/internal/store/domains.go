@@ -91,11 +91,11 @@ type DomainFilter struct {
 	Q        string
 }
 
-const domainCols = `d.id, d.domain, d.group_id, d.source, d.created_at, d.is_queried, d.priority, d.last_query_time, d.last_query_platform`
+const domainCols = `d.id, d.domain, d.group_id, d.source, d.created_at, d.is_queried, d.priority, d.last_query_time, d.last_query_platform, d.asset_type`
 
 func scanDomain(row interface{ Scan(...any) error }) (Domain, error) {
 	var d Domain
-	err := row.Scan(&d.ID, &d.Domain, &d.GroupID, &d.Source, &d.CreatedAt, &d.IsQueried, &d.Priority, &d.LastQueryTime, &d.LastQueryPlatform)
+	err := row.Scan(&d.ID, &d.Domain, &d.GroupID, &d.Source, &d.CreatedAt, &d.IsQueried, &d.Priority, &d.LastQueryTime, &d.LastQueryPlatform, &d.AssetType)
 	return d, err
 }
 
@@ -116,7 +116,7 @@ func (s *Store) ListDomains(f DomainFilter, p Page) ([]Domain, int, error) {
 	for rows.Next() {
 		var d Domain
 		if err := rows.Scan(&d.ID, &d.Domain, &d.GroupID, &d.Source, &d.CreatedAt, &d.IsQueried, &d.Priority,
-			&d.LastQueryTime, &d.LastQueryPlatform, &d.GroupName); err != nil {
+			&d.LastQueryTime, &d.LastQueryPlatform, &d.AssetType, &d.GroupName); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, d)
@@ -154,7 +154,25 @@ func (s *Store) AddDomains(groupID int64, inputs []string, source string) (added
 		if line == "" {
 			continue
 		}
-		norm, nerr := normalizeDomain(line)
+		// 双轨分流（方案 F）：IP/CIDR 形态与域名形态分别校验，asset_type 标记
+		at := store_AssetType(line)
+		var norm string
+		var nerr error
+		if at == "ip" || at == "cidr" {
+			line2 := strings.TrimSpace(line)
+			if strings.Contains(line2, "://") { // URL 形态：提取 host 部分作为 IP 标识
+				line2 = line2[strings.Index(line2, "://")+3:]
+				if i := strings.IndexAny(line2, "/?#"); i >= 0 {
+					line2 = line2[:i]
+				}
+			}
+			line2 = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(line2), "."))
+			if nerr = ValidateIPOrCIDR(line2); nerr == nil {
+				norm = line2
+			}
+		} else {
+			norm, nerr = normalizeDomain(line)
+		}
 		if nerr != nil {
 			rejected = append(rejected, map[string]string{"input": line, "reason": nerr.Error()})
 			continue
@@ -168,8 +186,8 @@ func (s *Store) AddDomains(groupID int64, inputs []string, source string) (added
 		if !errors.Is(e, sql.ErrNoRows) {
 			return added, dup, rejected, e
 		}
-		_, ie := s.db.Exec(`INSERT INTO domains (domain, group_id, source, created_at) VALUES (?,?,?,?)`,
-			norm, groupID, source, Now())
+		_, ie := s.db.Exec(`INSERT INTO domains (domain, group_id, source, created_at, asset_type) VALUES (?,?,?,?,?)`,
+			norm, groupID, source, Now(), at)
 		if ie != nil {
 			if isUnique(ie) {
 				dup++
@@ -246,7 +264,24 @@ func (s *Store) ImportDomains(fallbackGroupID int64, rows []ImportRow, source st
 			rejected = append(rejected, map[string]string{"input": line, "reason": "未指定所属组（group 列为空且未选择默认组）"})
 			continue
 		}
-		norm, nerr := normalizeDomain(line)
+		at := store_AssetType(line)
+		var norm string
+		var nerr error
+		if at == "ip" || at == "cidr" {
+			line2 := strings.TrimSpace(line)
+			if strings.Contains(line2, "://") {
+				line2 = line2[strings.Index(line2, "://")+3:]
+				if i := strings.IndexAny(line2, "/?#"); i >= 0 {
+					line2 = line2[:i]
+				}
+			}
+			line2 = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(line2), "."))
+			if nerr = ValidateIPOrCIDR(line2); nerr == nil {
+				norm = line2
+			}
+		} else {
+			norm, nerr = normalizeDomain(line)
+		}
 		if nerr != nil {
 			rejected = append(rejected, map[string]string{"input": line, "reason": nerr.Error()})
 			continue
@@ -264,8 +299,8 @@ func (s *Store) ImportDomains(fallbackGroupID int64, rows []ImportRow, source st
 		if !errors.Is(e, sql.ErrNoRows) {
 			return added, dup, rejected, groupsCreated, e
 		}
-		_, ie := s.db.Exec(`INSERT INTO domains (domain, group_id, source, created_at, priority) VALUES (?,?,?,?,?)`,
-			norm, gid, source, Now(), prio)
+		_, ie := s.db.Exec(`INSERT INTO domains (domain, group_id, source, created_at, priority, asset_type) VALUES (?,?,?,?,?,?)`,
+			norm, gid, source, Now(), prio, at)
 		if ie != nil {
 			if isUnique(ie) {
 				dup++
@@ -629,3 +664,6 @@ func isPrintableASCIIPlus(s string) bool {
 	}
 	return true
 }
+
+// store_AssetType 包内别名（供 AddDomains 双轨分流调用）。
+func store_AssetType(raw string) string { return AssetType(raw) }

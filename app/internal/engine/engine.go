@@ -389,7 +389,7 @@ func (e *Engine) queryOne(key store.APIKey, dom store.Domain, taskID, scheduleID
 	}
 
 	// 计数预检（每轮 scroll 前必做）
-	cnt, cerr := cli.Count(key.Token, dom.Domain, wStart, wEnd)
+	cnt, cerr := cli.Count(key.Token, dom.Domain, wStart, wEnd, dom.AssetType)
 	if cerr != nil {
 		eerr := e.finishHistoryErr(historyID, cerr, 0) // Key 回退由调用方处理
 		return 2, eerr
@@ -458,9 +458,9 @@ pageLoop:
 		}
 		var sp crawler.PageResult
 		if nextToken == "" {
-			sp, err = cli.ScrollFirst(key.Token, dom.Domain, pageSize, wStart, wEnd, limit)
+			sp, err = cli.ScrollFirst(key.Token, dom.Domain, pageSize, wStart, wEnd, limit, dom.AssetType)
 		} else {
-			sp, err = cli.ScrollNext(key.Token, dom.Domain, pageSize, wStart, wEnd, limit, nextToken)
+			sp, err = cli.ScrollNext(key.Token, dom.Domain, pageSize, wStart, wEnd, limit, nextToken, dom.AssetType)
 		}
 		if err != nil {
 			ferr = err

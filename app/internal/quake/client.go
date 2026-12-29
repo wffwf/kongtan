@@ -246,10 +246,14 @@ type CountResult struct {
 
 // Count 实时查询命中总数：search 接口 size=1，取 meta.pagination.total。
 // start/end 为空字符串时不传窗口参数（全量）。
-func (c *Client) Count(token, domain string, start, end string) (CountResult, error) {
+func (c *Client) Count(token, domain string, start, end string, assetType ...string) (CountResult, error) {
 	var out CountResult
+	at := "domain"
+	if len(assetType) > 0 && assetType[0] != "" {
+		at = assetType[0]
+	}
 	body := map[string]any{
-		"query": BuildQuery(domain),
+		"query": BuildQueryFor(at, domain),
 		"start": 0,
 		"size":  1,
 	}
@@ -287,9 +291,13 @@ type ScrollPage struct {
 
 // ScrollFirst 发起深度查询首页。start/end 为空字符串时不传窗口参数。
 // limit>0 时 size 收缩为 min(size, limit)。
-func (c *Client) ScrollFirst(token, domain string, size int, start, end string, limit int) (ScrollPage, error) {
+func (c *Client) ScrollFirst(token, domain string, size int, start, end string, limit int, assetType ...string) (ScrollPage, error) {
+	at := "domain"
+	if len(assetType) > 0 && assetType[0] != "" {
+		at = assetType[0]
+	}
 	body := map[string]any{
-		"query": BuildQuery(domain),
+		"query": BuildQueryFor(at, domain),
 		"size":  clampSize(size, limit),
 	}
 	if start != "" {
@@ -345,6 +353,16 @@ func BuildQuery(domain string) string {
 	d := strings.TrimSpace(domain)
 	d = strings.Trim(d, `"'`)
 	return fmt.Sprintf("domain: %q", d)
+}
+
+// BuildQueryFor 按 asset_type 分流：domain → domain: "x"；ip/cidr → ip: "x"（Quake 原生支持 CIDR）。
+func BuildQueryFor(assetType, asset string) string {
+	a := strings.TrimSpace(asset)
+	a = strings.Trim(a, `"`)
+	if assetType == "ip" || assetType == "cidr" {
+		return fmt.Sprintf("ip: %q", a)
+	}
+	return BuildQuery(a)
 }
 
 // ---------- 余额（quake_credit_demo 对齐） ----------

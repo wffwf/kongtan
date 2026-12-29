@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS domains (
     is_queried          INTEGER NOT NULL DEFAULT 0 CHECK (is_queried IN (0,1)),
     priority            INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0,1,2)),
     last_query_time     TEXT,
-    last_query_platform TEXT
+    last_query_platform TEXT,
+    asset_type          TEXT NOT NULL DEFAULT 'domain' CHECK (asset_type IN ('domain','ip','cidr'))
 );
 CREATE INDEX IF NOT EXISTS idx_domains_group       ON domains (group_id, id);
 CREATE INDEX IF NOT EXISTS idx_domains_query_state ON domains (is_queried, priority DESC, id);
