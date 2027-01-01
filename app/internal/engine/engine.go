@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kongtan/internal/crawler"
+	"kongtan/internal/quake"
 	"kongtan/internal/store"
 )
 
@@ -318,7 +319,18 @@ func (e *Engine) queryOneWithRetry(key store.APIKey, dom store.Domain, taskID, s
 			}
 			return nil
 		}
-		if !crawler.IsTemporary(err) {
+		// Quake 专属分支（仅 quake 平台错误带 ErrCode；FOFA 错误不影响）：
+		// ① q5xxx 服务端错误 → 视为临时，同 Key 退避重试（与 Key 无关，回退无益）
+		// ② q3004/q3011/q3015/q3017/u3009/u3010 确定性错误 → 跳过该域名继续队列（不回退）
+		// ③ 其余（Key 无效/积分不足等）→ 回退
+		isTemp := crawler.IsTemporary(err) || quake.IsServerError(err)
+		if !isTemp {
+			if quake.IsFatalCode(err) {
+				// 确定性错误：重试与回退均无用，跳过该域名
+				res.Failed++
+				lastErr = err
+				break
+			}
 			res.Failed++ // 确定性失败（Key 故障/积分不足等）终局计数
 			return err   // → 交给调用方回退
 		}
@@ -413,6 +425,18 @@ func (e *Engine) queryOne(key store.APIKey, dom store.Domain, taskID, scheduleID
 		}
 		res.Succeeded++
 		return 0, nil
+	}
+
+	// max_credit 预检拦截（方案定稿：预检阶段判断，run/loopPending 循环不改，允许轻微超限）
+	// 预估消耗 cost 会把 used_credit 推过 max_credit 时 → 跳过该域名，留待下个周期
+	if key.MaxCredit != nil && *key.MaxCredit >= 0 {
+		after := key.UsedCredit + cost // 本轮预估消耗后的累计
+		if after > *key.MaxCredit {
+			msg := fmt.Sprintf("积分上限已跳过（已耗 %d + 预估 %d > 上限 %d），留待下个周期", key.UsedCredit, cost, *key.MaxCredit)
+			e.finalizeHistory(historyID, 0, 0, &msg, nil, "")
+			res.Skipped++
+			return 2, nil
+		}
 	}
 
 	// 余额预判（本地计算）+ max_credit 两分支终裁

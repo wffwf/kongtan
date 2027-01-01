@@ -52,12 +52,50 @@ func New() *Client {
 }
 
 // APIError 平台业务错误（code != 0），如 q3007 积分不足。
+// ErrCode 为从 message/code 中提取的 Quake 错误码（如 "q5000"/"q3007"/"u3009"）；数字码为空。
 type APIError struct {
 	Code    int
+	ErrCode string
 	Message string
 }
 
 func (e *APIError) Error() string { return fmt.Sprintf("%s (code=%d)", e.Message, e.Code) }
+
+// Quake 文档已知错误码（01-使用说明.md）：按处理策略分组。
+var (
+	// 确定性错误：重试无用、换 Key 也无用 → 跳过该域名继续队列
+	quakeFatalCodes = map[string]bool{
+		"q3004": true, // 验证码验证错误
+		"q3011": true, // 用户缺少必要权限（账号级，与 Key 无关）
+		"q3015": true, // 查询语句解析错误
+		"q3017": true, // 暂不支持该字段查询
+		"u3009": true, // 缺少请求参数
+		"u3010": true, // 参数类型错误
+	}
+)
+
+// IsServerError 判断是否 Quake 服务端错误（q5xxx 族 / "内部服务器发生错误"）。
+// 服务端瞬时故障与 Key 无关 → 应退避重试，不回退。
+func IsServerError(err error) bool {
+	ae, ok := err.(*APIError)
+	if !ok {
+		return false
+	}
+	if strings.HasPrefix(ae.ErrCode, "q5") {
+		return true
+	}
+	return strings.Contains(ae.Message, "内部服务器") || strings.Contains(ae.Message, "服务器发生错误")
+}
+
+// IsFatalCode 判断是否确定性错误码（q3004/q3011/q3015/q3017/u3009/u3010）。
+// 此类错误重试与回退均无用 → 跳过该域名继续队列。
+func IsFatalCode(err error) bool {
+	ae, ok := err.(*APIError)
+	if !ok {
+		return false
+	}
+	return quakeFatalCodes[ae.ErrCode]
+}
 
 // IsInsufficientCredit 判断是否积分不足（q3007）。
 func IsInsufficientCredit(err error) bool {
@@ -223,8 +261,8 @@ func (c *Client) do(req *http.Request) (*baseResp, error) {
 	}
 	if ci := br.codeInt(); ci != 0 {
 		if ci == -1 && br.Code.String() != "" {
-			// 字母错误码（如 q3007）：原样保留
-			return nil, &APIError{Code: -1, Message: br.Message + " [" + br.Code.String() + "]"}
+			// 字母错误码（如 q3007/q5000）：原样保留进 ErrCode
+			return nil, &APIError{Code: -1, ErrCode: br.Code.String(), Message: br.Message + " [" + br.Code.String() + "]"}
 		}
 		return nil, &APIError{Code: ci, Message: br.Message}
 	}

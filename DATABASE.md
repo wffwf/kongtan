@@ -216,7 +216,7 @@ erDiagram
 | `platform` | TEXT | 非空 | 所属平台：`quake` / `fofa`（引擎按此分发到对应客户端） |
 | `sort_order` | INTEGER | 默认 0 | 越小越靠前 |
 | `enabled` | INTEGER | 默认 1，CHECK ∈ {0,1} | 是否启用 |
-| `max_credit` | INTEGER | 可空，CHECK ≥ 0（NULL = 不限制） | 最大积分上限：累计消耗达到上限后不再使用 |
+| `max_credit` | INTEGER | 可空，CHECK ≥ 0（NULL = 不限制） | 最大积分上限：预检阶段 `used_credit + cost > max_credit` 时跳过该域名（留待下个周期）；run 循环不做逐域名重检，允许轻微超限 |
 | `used_credit` | INTEGER | 默认 0，CHECK ≥ 0 | 累计已消耗积分（系统自动维护，`+= fetched_count`） |
 | `created_at` | TEXT | 非空 | 创建时间 |
 
